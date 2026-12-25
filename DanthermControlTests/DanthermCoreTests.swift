@@ -130,7 +130,7 @@ final class DanthermCoreTests: XCTestCase {
             ("RH/CO2 normal", "Luften er fin"),
             ("HA offline; RH 61.2% > 55.0%, CO2 900 ppm > 800 ppm, Downshift delay",
              "Kører på egne følere · Høj luftfugtighed (61 %) · Højt CO₂ (900 ppm) · skruer snart ned"),
-            ("CO2 Rum 2 1043 (grænse 900) (auto)", "CO₂ i Rum 2: 1043 ppm"),
+            ("CO2 Rum 2 950 (grænse 900) (auto)", "CO₂ i Rum 2: 950 ppm"),
             ("CO2 Rum A 910 (high)", "CO₂ i Rum A: 910 ppm"),
             ("RH Rum A 62.3% / 55% (auto)", "Fugt i Rum A: 62 %"),
             ("RH rise Bad +8.0%/10m (auto)", "Fugten stiger i Bad"),

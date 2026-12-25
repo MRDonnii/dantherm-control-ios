@@ -256,7 +256,7 @@ private struct DanthermHomeWidgetView: View {
             Circle()
                 .stroke(.white.opacity(0.12), lineWidth: 4)
             Circle()
-                .trim(from: 0, to: max(0, min(1, value / 100)))
+                .trim(from: 0, to: CGFloat(max(0.0, min(1.0, value / 100.0))))
                 .stroke(Palette.good, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: -1) {
