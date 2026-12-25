@@ -20,12 +20,20 @@
     } catch (_) {}
   }
 
+  function reportPageReady() {
+    try {
+      window.webkit.messageHandlers.danthermApp.postMessage({ type: "pageReady" });
+    } catch (_) {}
+  }
+
   const mo = new MutationObserver(() => reportTheme());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", reportTheme, { once: true });
+    document.addEventListener("DOMContentLoaded", () => { reportTheme(); reportPageReady(); }, { once: true });
   } else {
     reportTheme();
+    reportPageReady();
   }
-  window.addEventListener("pageshow", reportTheme);
+  window.addEventListener("pageshow", () => { reportTheme(); reportPageReady(); });
+  window.addEventListener("hashchange", reportPageReady);
 })();

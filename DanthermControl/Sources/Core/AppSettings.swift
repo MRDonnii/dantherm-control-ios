@@ -36,6 +36,7 @@ final class AppSettings {
         didSet { SharedSettings.setupCompleted = setupCompleted }
     }
     var hasAPIKey: Bool
+    var hasSessionCookie: Bool
 
     init() {
         self.homeURL = SharedSettings.homeURL
@@ -48,6 +49,7 @@ final class AppSettings {
         self.showOnLockScreen = SharedSettings.showOnLockScreen
         self.setupCompleted = SharedSettings.setupCompleted
         self.hasAPIKey = !(KeychainStore.get(.apiKey)?.isEmpty ?? true)
+        self.hasSessionCookie = !(KeychainStore.get(.sessionCookie)?.isEmpty ?? true)
     }
 
     var normalizedHomeURL: String? {
@@ -69,14 +71,23 @@ final class AppSettings {
         return set
     }
 
-    func saveAPIKey(_ raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        KeychainStore.set(trimmed.isEmpty ? nil : trimmed, for: .apiKey)
-        hasAPIKey = !trimmed.isEmpty
-        DanthermAPIClient().reloadAllSystemSurfaces()
+    var widgetAuthSummary: String {
+        if hasAPIKey { return "Aktiv (automatisk nøgle)" }
+        if hasSessionCookie { return "Aktiv (app-login)" }
+        return "Log ind i appen for at aktivere"
     }
 
-    func readAPIKey() -> String {
-        KeychainStore.get(.apiKey) ?? ""
+    func refreshAuthState() {
+        hasAPIKey = !(KeychainStore.get(.apiKey)?.isEmpty ?? true)
+        hasSessionCookie = !(KeychainStore.get(.sessionCookie)?.isEmpty ?? true)
+    }
+
+    func resetWidgetAuth() {
+        KeychainStore.set(nil, for: .apiKey)
+        KeychainStore.set(nil, for: .sessionCookie)
+        KeychainStore.set(nil, for: .sessionCSRF)
+        KeychainStore.set(nil, for: .autoKeyCreated)
+        refreshAuthState()
+        DanthermAPIClient().reloadAllSystemSurfaces()
     }
 }

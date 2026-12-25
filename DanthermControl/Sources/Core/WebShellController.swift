@@ -21,6 +21,7 @@ final class WebShellController: NSObject {
 
     @ObservationIgnored var allowedOrigins: () -> Set<String> = { [] }
     @ObservationIgnored var onOpenSettings: (() -> Void)?
+    @ObservationIgnored var onSessionReady: ((String, String) -> Void)?
     @ObservationIgnored var onNavigationError: ((Error) -> Void)?
     @ObservationIgnored var onProcessTerminated: (() -> Void)?
 
@@ -97,6 +98,22 @@ final class WebShellController: NSObject {
         await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
     }
 
+    func extractCookiesAndSync() async {
+        guard let url = webView.url ?? currentURL,
+              let origin = url.originKey,
+              let host = url.host?.lowercased() else {
+            return
+        }
+        let allCookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        let matching = allCookies.filter { cookie in
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !domain.isEmpty else { return false }
+            return host == domain || host.hasSuffix(".\(domain)")
+        }
+        let header = matching.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        onSessionReady?(origin, header)
+    }
+
     fileprivate func handleScriptMessage(_ message: WKScriptMessage) {
         guard let dict = message.body as? [String: Any],
               let type = dict["type"] as? String else { return }
@@ -106,6 +123,8 @@ final class WebShellController: NSObject {
                 webTheme = v
                 SharedSettings.webTheme = v
             }
+        case "pageReady":
+            Task { await extractCookiesAndSync() }
         case "openSettings":
             onOpenSettings?()
         default:
@@ -175,6 +194,7 @@ extension WebShellController: WKNavigationDelegate {
         isLoading = false
         hasLoadedOnce = true
         currentURL = webView.url
+        Task { await extractCookiesAndSync() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 import WidgetKit
 
 @MainActor
@@ -25,6 +26,7 @@ final class AppModel {
 
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSection: String?
+    @ObservationIgnored private var isSyncingAuth = false
 
     init() {
         let s = AppSettings()
@@ -35,6 +37,11 @@ final class AppModel {
 
         web.allowedOrigins = { [weak s] in s?.allowedOrigins ?? [] }
         web.onOpenSettings = { [weak self] in self?.showSettings = true }
+        web.onSessionReady = { [weak self] origin, cookieHeader in
+            Task { @MainActor in
+                await self?.syncWidgetAuth(baseURL: origin, cookieHeader: cookieHeader)
+            }
+        }
         web.onNavigationError = { [weak self] err in
             Task { @MainActor in self?.handleWebError(err) }
         }
@@ -205,6 +212,35 @@ final class AppModel {
             let api = DanthermAPIClient()
             _ = try? await api.fetchState()
             api.reloadAllSystemSurfaces()
+        }
+    }
+
+    func syncWidgetAuth(baseURL: String, cookieHeader: String) async {
+        guard !isSyncingAuth else { return }
+        isSyncingAuth = true
+        defer { isSyncingAuth = false }
+        let deviceName = UIDevice.current.name
+        let ok = await DanthermAPIClient().autoProvisionFromWebSession(
+            baseURL: baseURL,
+            cookieHeader: cookieHeader,
+            deviceName: deviceName
+        )
+        settings.refreshAuthState()
+        if ok {
+            DanthermAPIClient().reloadAllSystemSurfaces()
+        }
+    }
+
+    func resyncWidgetAccess() async -> String {
+        await web.extractCookiesAndSync()
+        do {
+            let snap = try await DanthermAPIClient().fetchState()
+            settings.refreshAuthState()
+            DanthermAPIClient().reloadAllSystemSurfaces()
+            return "Widgets opdateret · \(snap.levelHeadline) · Indblæsning \(DanthermSnapshot.fmtTemp(snap.displayedSupplyTemp))"
+        } catch {
+            settings.refreshAuthState()
+            return error.localizedDescription
         }
     }
 }

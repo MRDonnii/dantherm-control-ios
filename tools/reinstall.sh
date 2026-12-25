@@ -157,11 +157,44 @@ wid_ent = wid_ent.replace("group.dk.danthermcontrol.app", f"group.{bundle_id}")
 
 proj = (root / "project.yml").read_text(encoding="utf-8")
 proj = proj.replace('APP_BUNDLE_ID: "dk.danthermcontrol.app"', f'APP_BUNDLE_ID: "{bundle_id}"')
-proj = proj.replace("path: DanthermControl/DanthermControl.entitlements", "path: build/local-spec/DanthermControl.entitlements")
-proj = proj.replace("path: Widgets/DanthermWidgets.entitlements", "path: build/local-spec/DanthermWidgets.entitlements")
+proj = proj.replace('PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_ID).widgets"', f'PRODUCT_BUNDLE_IDENTIFIER: "{bundle_id}.widgets"')
+proj = proj.replace('PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_ID).tests"', f'PRODUCT_BUNDLE_IDENTIFIER: "{bundle_id}.tests"')
+proj = proj.replace('PRODUCT_BUNDLE_IDENTIFIER: "$(APP_BUNDLE_ID)"', f'PRODUCT_BUNDLE_IDENTIFIER: "{bundle_id}"')
+proj = proj.replace("CODE_SIGN_ENTITLEMENTS: DanthermControl/DanthermControl.entitlements", "CODE_SIGN_ENTITLEMENTS: build/local-spec/DanthermControl.entitlements")
+proj = proj.replace("CODE_SIGN_ENTITLEMENTS: Widgets/DanthermWidgets.entitlements", "CODE_SIGN_ENTITLEMENTS: build/local-spec/DanthermWidgets.entitlements")
 project_yml.write_text(proj, encoding="utf-8")
 PY
 xcodegen generate --quiet --spec "$LOCAL_PROJECT_YML" || { echo "FEJL: xcodegen generate fejlede"; exit 5; }
+
+# ---------- ryd gamle cachede provisioning-profiler uden App Group ----------
+/usr/bin/python3 - "$BUNDLE_ID" <<'PY'
+import pathlib, plistlib, subprocess, sys
+bundle_id = sys.argv[1]
+want_group = f"group.{bundle_id}"
+want_ids = (f".{bundle_id}", f".{bundle_id}.widgets")
+home = pathlib.Path.home()
+dirs = [
+    home / "Library/Developer/Xcode/UserData/Provisioning Profiles",
+    home / "Library/MobileDevice/Provisioning Profiles",
+]
+for d in dirs:
+    if not d.is_dir():
+        continue
+    for prof in d.glob("*.mobileprovision"):
+        try:
+            r = subprocess.run(["security", "cms", "-D", "-i", str(prof)], capture_output=True, check=True)
+            data = plistlib.loads(r.stdout)
+            ents = data.get("Entitlements") or {}
+            app_id = str(ents.get("application-identifier") or "")
+            if not any(app_id.endswith(suffix) for suffix in want_ids):
+                continue
+            groups = ents.get("com.apple.security.application-groups") or []
+            if want_group not in groups:
+                print(f"Fjerner forældet profil uden App Group: {prof.name} ({app_id})")
+                prof.unlink(missing_ok=True)
+        except Exception:
+            continue
+PY
 
 # ---------- iPhone / iPad ----------
 xcrun devicectl list devices --json-output "$TMP/dev.json" >/dev/null 2>&1 || true
@@ -209,7 +242,11 @@ say "tjekker delte rettigheder i signaturen"
 for target in "$APP" "$APP/PlugIns/DanthermWidgets.appex"; do
   if [ -e "$target" ]; then
     echo "--- $(basename "$target") ---"
-    codesign -d --entitlements :- "$target" 2>/dev/null | grep -A3 -E 'application-groups|keychain-access-groups' || echo "  (ingen application-groups/keychain-access-groups fundet)"
+    codesign -d --entitlements - --xml "$target" 2>/dev/null | plutil -p - 2>/dev/null | grep -A4 -E 'application-groups|keychain-access-groups|application-identifier' || echo "  (ingen delte rettigheder fundet i codesign)"
+    if [ -f "$target/embedded.mobileprovision" ]; then
+      echo "-- embedded.mobileprovision --"
+      security cms -D -i "$target/embedded.mobileprovision" 2>/dev/null | plutil -extract Entitlements xml1 -o - - 2>/dev/null | plutil -p - 2>/dev/null | grep -A4 -E 'application-groups|keychain-access-groups|application-identifier' || echo "  (ingen delte rettigheder fundet i profil)"
+    fi
   fi
 done
 rm -rf build/ipa && mkdir -p build/ipa/Payload && ditto "$APP" build/ipa/Payload/DanthermControl.app && (cd build/ipa && zip -qry ../DanthermControl.ipa Payload) && rm -rf build/ipa

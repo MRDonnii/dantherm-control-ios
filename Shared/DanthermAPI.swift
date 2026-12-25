@@ -23,11 +23,11 @@ enum DanthermAPIError: LocalizedError, Equatable {
         case .notConfigured:
             return "Ingen Dantherm-adresse gemt endnu. Åbn appen og indtast din Pi-adresse."
         case .missingAPIKey:
-            return "Mangler API-nøgle til widgets og Siri. Opret en nøgle under Adgang → Adgang for programmer i Dantherm Control."
+            return "Åbn Dantherm Control og log ind – så aktiveres widgets, Kontrolcenter og Siri automatisk."
         case .unauthorized:
-            return "API-nøglen blev afvist (401). Tjek nøglen i appens indstillinger."
+            return "Login udløb. Åbn Dantherm Control og log ind igen."
         case .forbidden(let msg):
-            return msg.isEmpty ? "API-nøglen har ikke rettighed til styring (kræver scope 'control')." : msg
+            return msg.isEmpty ? "Din bruger har ikke rettighed til at styre anlægget." : msg
         case .unreachable(let msg):
             return "Kunne ikke nå Dantherm Control: \(msg)"
         case .invalidResponse(let msg):
@@ -132,10 +132,12 @@ enum HealthChecker {
 }
 
 /// API-klient til Widgets, Kontrolcenter, Siri/Genveje og forbindelsestest.
+/// Bruger automatisk enhedens nøgle oprettet fra app-login – med sømløst fallback til session-cookie + CSRF.
 struct DanthermAPIClient: Sendable {
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.waitsForConnectivity = false
+        cfg.httpShouldSetCookies = false
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
@@ -167,21 +169,140 @@ struct DanthermAPIClient: Sendable {
         }
     }
 
+    /// Bruges automatisk fra appen, når brugeren er logget ind i WebView:
+    /// gemmer cookie/CSRF til fallback og opretter én enkelt enhedsnøgle (scope: control) uden brugerindgriben.
+    @discardableResult
+    func autoProvisionFromWebSession(baseURL: String, cookieHeader: String, deviceName: String) async -> Bool {
+        guard let normalized = URLNormalization.normalize(baseURL),
+              let statusURL = URL(string: normalized + "/api/auth/status") else {
+            return false
+        }
+        let cleanedCookie = cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanedCookie.isEmpty {
+            KeychainStore.set(cleanedCookie, for: .sessionCookie)
+        }
+
+        var req = URLRequest(url: statusURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !cleanedCookie.isEmpty {
+            req.setValue(cleanedCookie, forHTTPHeaderField: "Cookie")
+        }
+
+        guard let (data, resp) = try? await Self.session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+
+        let csrf = (status["csrf"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !csrf.isEmpty {
+            KeychainStore.set(csrf, for: .sessionCSRF)
+        }
+
+        let authEnabled = status["enabled"] as? Bool ?? true
+        if !authEnabled {
+            _ = try? await fetchState()
+            reloadAllSystemSurfaces()
+            return true
+        }
+
+        let authenticated = status["authenticated"] as? Bool ?? false
+        guard authenticated else {
+            return false
+        }
+
+        // Genbrug eksisterende auto-nøgle hvis den stadig virker – opret aldrig duplikater.
+        if let existingKey = KeychainStore.get(.apiKey), !existingKey.isEmpty {
+            do {
+                _ = try await fetchState(apiKey: existingKey)
+                reloadAllSystemSurfaces()
+                return true
+            } catch DanthermAPIError.unauthorized {
+                KeychainStore.set(nil, for: .apiKey)
+                KeychainStore.set(nil, for: .autoKeyCreated)
+            } catch {
+                // Midlertidig netværksfejl – behold nøglen
+                return true
+            }
+        }
+
+        let role = (status["role"] as? String)?.lowercased() ?? ""
+        let perms = (status["permissions"] as? [String]) ?? []
+        let canManageKeys = (role == "admin" || perms.contains("users"))
+
+        if canManageKeys, !csrf.isEmpty, let createURL = URL(string: normalized + "/api/access/keys/create") {
+            let safeName = Self.sanitizedKeyName(deviceName: deviceName)
+            let bodyObj: [String: Any] = [
+                "name": safeName,
+                "scope": "control",
+                "lan_only": false,
+                "expires_days": 0,
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: bodyObj) {
+                var createReq = URLRequest(url: createURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+                createReq.httpMethod = "POST"
+                createReq.httpBody = body
+                createReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                createReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                createReq.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
+                if !cleanedCookie.isEmpty {
+                    createReq.setValue(cleanedCookie, forHTTPHeaderField: "Cookie")
+                }
+                if let (kData, kResp) = try? await Self.session.data(for: createReq),
+                   let kHttp = kResp as? HTTPURLResponse,
+                   (200...299).contains(kHttp.statusCode),
+                   let kObj = try? JSONSerialization.jsonObject(with: kData) as? [String: Any],
+                   let createdKey = (kObj["key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !createdKey.isEmpty {
+                    KeychainStore.set(createdKey, for: .apiKey)
+                    KeychainStore.set(normalized, for: .autoKeyCreated)
+                }
+            }
+        }
+
+        _ = try? await fetchState()
+        reloadAllSystemSurfaces()
+        return true
+    }
+
+    static func sanitizedKeyName(deviceName: String) -> String {
+        let trimmed = deviceName
+            .replacingOccurrences(of: "\"", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? "iPhone" : String(trimmed.prefix(30))
+        return "Dantherm iOS (\(label))"
+    }
+
     func fetchState(apiKey overrideKey: String? = nil) async throws -> DanthermSnapshot {
         let targets = candidates()
         guard !targets.isEmpty else { throw DanthermAPIError.notConfigured }
-        let token = overrideKey ?? KeychainStore.get(.apiKey)
+        var apiKey = overrideKey ?? KeychainStore.get(.apiKey)
+        let cookie = KeychainStore.get(.sessionCookie)
         var lastError: Error = DanthermAPIError.unreachable("Ingen adresser svarede")
 
         for target in targets {
             do {
-                let snap = try await fetchState(from: target, token: token)
+                let snap = try await fetchState(from: target, apiKey: apiKey, cookie: cookie)
                 SharedSettings.lastGoodEndpoint = target.kind
                 SnapshotCache.save(snap)
                 return snap
+            } catch DanthermAPIError.unauthorized {
+                // Hvis den gemte API-nøgle blev afvist, ryd den og prøv straks med session-cookien i stedet.
+                if overrideKey == nil, let k = apiKey, !k.isEmpty, let c = cookie, !c.isEmpty {
+                    KeychainStore.set(nil, for: .apiKey)
+                    KeychainStore.set(nil, for: .autoKeyCreated)
+                    apiKey = nil
+                    let snap = try await fetchState(from: target, apiKey: nil, cookie: c)
+                    SharedSettings.lastGoodEndpoint = target.kind
+                    SnapshotCache.save(snap)
+                    return snap
+                }
+                throw DanthermAPIError.unauthorized
             } catch let err as DanthermAPIError {
-                if case .unauthorized = err { throw err }
                 if case .forbidden = err { throw err }
+                if case .missingAPIKey = err { throw err }
                 lastError = err
             } catch {
                 lastError = error
@@ -190,15 +311,19 @@ struct DanthermAPIClient: Sendable {
         throw lastError
     }
 
-    private func fetchState(from target: Candidate, token: String?) async throws -> DanthermSnapshot {
+    private func fetchState(from target: Candidate, apiKey: String?, cookie: String?) async throws -> DanthermSnapshot {
         guard let url = URL(string: target.url + "/api/controller/state?compact=1") else {
             throw DanthermAPIError.invalidResponse("Ugyldig URL")
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: target.timeout)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token, !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let hasKey = !(apiKey?.isEmpty ?? true)
+        let hasCookie = !(cookie?.isEmpty ?? true)
+        if let apiKey, !apiKey.isEmpty {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        } else if let cookie, !cookie.isEmpty {
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
         let (data, resp): (Data, URLResponse)
         do {
@@ -210,7 +335,7 @@ struct DanthermAPIClient: Sendable {
             throw DanthermAPIError.invalidResponse("Intet HTTP-svar")
         }
         if http.statusCode == 401 {
-            throw (token?.isEmpty ?? true) ? DanthermAPIError.missingAPIKey : DanthermAPIError.unauthorized
+            throw (hasKey || hasCookie) ? DanthermAPIError.unauthorized : DanthermAPIError.missingAPIKey
         }
         if http.statusCode == 403 {
             throw DanthermAPIError.forbidden(extractErrorMessage(from: data))
@@ -225,48 +350,151 @@ struct DanthermAPIClient: Sendable {
     func send(_ command: DanthermCommand) async throws -> DanthermSnapshot {
         let targets = candidates()
         guard !targets.isEmpty else { throw DanthermAPIError.notConfigured }
-        guard let token = KeychainStore.get(.apiKey), !token.isEmpty else {
-            throw DanthermAPIError.missingAPIKey
-        }
+        var apiKey = KeychainStore.get(.apiKey)
+        let cookie = KeychainStore.get(.sessionCookie)
+        let csrf = KeychainStore.get(.sessionCSRF)
+        let canUseCookie = !(cookie?.isEmpty ?? true) && !(csrf?.isEmpty ?? true)
         let body = try JSONSerialization.data(withJSONObject: command.payload)
         var lastError: Error = DanthermAPIError.unreachable("Ingen adresser svarede")
 
         for target in targets {
-            guard let url = URL(string: target.url + "/api/controller/command") else { continue }
-            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: max(target.timeout, 4.0))
-            req.httpMethod = "POST"
-            req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            do {
-                let (data, resp) = try await Self.session.data(for: req)
-                guard let http = resp as? HTTPURLResponse else {
-                    throw DanthermAPIError.invalidResponse("Intet HTTP-svar")
+            if let k = apiKey, !k.isEmpty {
+                do {
+                    let snap = try await postJSON(
+                        urlString: target.url + "/api/controller/command",
+                        body: body,
+                        timeout: max(target.timeout, 4.0),
+                        label: target.label,
+                        kind: target.kind,
+                        apiKey: k,
+                        cookie: nil,
+                        csrf: nil
+                    )
+                    return snap
+                } catch DanthermAPIError.unauthorized where canUseCookie {
+                    KeychainStore.set(nil, for: .apiKey)
+                    KeychainStore.set(nil, for: .autoKeyCreated)
+                    apiKey = nil
+                } catch let err as DanthermAPIError {
+                    if case .unauthorized = err { throw err }
+                    if case .forbidden = err { throw err }
+                    if case .serverError(let code, _) = err, (400...499).contains(code) { throw err }
+                    lastError = err
+                    continue
+                } catch {
+                    lastError = error
+                    continue
                 }
-                if http.statusCode == 401 { throw DanthermAPIError.unauthorized }
-                if http.statusCode == 403 { throw DanthermAPIError.forbidden(extractErrorMessage(from: data)) }
-                guard (200...299).contains(http.statusCode) else {
-                    throw DanthermAPIError.serverError(http.statusCode, extractErrorMessage(from: data))
-                }
-                SharedSettings.lastGoodEndpoint = target.kind
-                let snap = try DanthermSnapshot.parse(jsonData: data, sourceLabel: target.label)
-                SnapshotCache.save(snap)
-                reloadAllSystemSurfaces()
-                return snap
-            } catch let err as DanthermAPIError {
-                if case .unauthorized = err { throw err }
-                if case .forbidden = err { throw err }
-                if case .serverError(let code, _) = err, (400...499).contains(code) { throw err }
-                lastError = err
-            } catch let e as URLError {
-                lastError = DanthermAPIError.unreachable(HealthChecker.describe(e))
-            } catch {
-                lastError = error
             }
+
+            if canUseCookie {
+                do {
+                    let snap = try await postJSON(
+                        urlString: target.url + "/api/controller/config",
+                        body: body,
+                        timeout: max(target.timeout, 4.0),
+                        label: target.label,
+                        kind: target.kind,
+                        apiKey: nil,
+                        cookie: cookie,
+                        csrf: csrf
+                    )
+                    return snap
+                } catch let err as DanthermAPIError {
+                    if case .unauthorized = err { throw err }
+                    if case .forbidden = err { throw err }
+                    if case .serverError(let code, _) = err, (400...499).contains(code) { throw err }
+                    lastError = err
+                    continue
+                } catch {
+                    lastError = error
+                    continue
+                }
+            }
+
+            // Hvis hverken API-nøgle eller session findes, prøv kun hvis login er slået fra (CSRF fra /api/auth/status).
+            if let csrf, !csrf.isEmpty {
+                do {
+                    let snap = try await postJSON(
+                        urlString: target.url + "/api/controller/config",
+                        body: body,
+                        timeout: max(target.timeout, 4.0),
+                        label: target.label,
+                        kind: target.kind,
+                        apiKey: nil,
+                        cookie: nil,
+                        csrf: csrf
+                    )
+                    return snap
+                } catch let err as DanthermAPIError {
+                    if case .unauthorized = err { throw DanthermAPIError.missingAPIKey }
+                    if case .missingAPIKey = err { throw err }
+                    if case .forbidden = err { throw err }
+                    lastError = err
+                    continue
+                } catch {
+                    lastError = error
+                    continue
+                }
+            }
+
+            throw DanthermAPIError.missingAPIKey
         }
         throw lastError
+    }
+
+    private func postJSON(
+        urlString: String,
+        body: Data,
+        timeout: TimeInterval,
+        label: String,
+        kind: String,
+        apiKey: String?,
+        cookie: String?,
+        csrf: String?
+    ) async throws -> DanthermSnapshot {
+        guard let url = URL(string: urlString) else {
+            throw DanthermAPIError.invalidResponse("Ugyldig URL")
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let apiKey, !apiKey.isEmpty {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        } else {
+            if let cookie, !cookie.isEmpty {
+                req.setValue(cookie, forHTTPHeaderField: "Cookie")
+            }
+            if let csrf, !csrf.isEmpty {
+                req.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
+            }
+        }
+
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await Self.session.data(for: req)
+        } catch let e as URLError {
+            throw DanthermAPIError.unreachable(HealthChecker.describe(e))
+        }
+        guard let http = resp as? HTTPURLResponse else {
+            throw DanthermAPIError.invalidResponse("Intet HTTP-svar")
+        }
+        if http.statusCode == 401 {
+            throw (apiKey != nil || cookie != nil) ? DanthermAPIError.unauthorized : DanthermAPIError.missingAPIKey
+        }
+        if http.statusCode == 403 {
+            throw DanthermAPIError.forbidden(extractErrorMessage(from: data))
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw DanthermAPIError.serverError(http.statusCode, extractErrorMessage(from: data))
+        }
+        SharedSettings.lastGoodEndpoint = kind
+        let snap = try DanthermSnapshot.parse(jsonData: data, sourceLabel: label)
+        SnapshotCache.save(snap)
+        reloadAllSystemSurfaces()
+        return snap
     }
 
     func reloadAllSystemSurfaces() {

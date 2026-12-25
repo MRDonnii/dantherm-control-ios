@@ -295,7 +295,7 @@ private struct DanthermHomeWidgetView: View {
             Label("Dantherm Control", systemImage: "wind")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-            Text(entry.errorMessage ?? "Åbn appen og tilføj adresse + API-nøgle for at vise live-data.")
+            Text(entry.errorMessage ?? "Åbn Dantherm Control og log ind for at vise live-data.")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.8))
                 .lineLimit(4)

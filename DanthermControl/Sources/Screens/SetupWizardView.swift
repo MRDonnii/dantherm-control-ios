@@ -5,13 +5,11 @@ struct SetupWizardView: View {
 
     @State private var homeInput: String = ""
     @State private var outsideInput: String = ""
-    @State private var apiKeyInput: String = ""
     @State private var enableFaceID: Bool = false
 
     @State private var testing = false
     @State private var homeResult: HealthResult?
     @State private var outsideResult: HealthResult?
-    @State private var apiTestStatus: String?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -28,8 +26,13 @@ struct SetupWizardView: View {
                     VStack(spacing: 22) {
                         headerSection
                         addressCard
-                        apiKeyCard
                         securityCard
+
+                        Text("Når du logger ind i Dantherm Control, aktiveres widgets, Kontrolcenter og Siri automatisk.")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
 
                         if let errorMessage {
                             Text(errorMessage)
@@ -84,7 +87,6 @@ struct SetupWizardView: View {
             .onAppear {
                 homeInput = model.settings.homeURL
                 outsideInput = model.settings.outsideURL
-                apiKeyInput = model.settings.readAPIKey()
                 enableFaceID = model.settings.faceIDLock
             }
         }
@@ -149,31 +151,8 @@ struct SetupWizardView: View {
         }
     }
 
-    private var apiKeyCard: some View {
-        cardContainer(title: "2. Widgets, Siri & Kontrolcenter (valgfri)", symbol: "key.fill") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Indsæt en API-nøgle fra Dantherm Control → Adgang → Adgang for programmer (rettighed: Styring). Kan også tilføjes senere.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
-
-                SecureField("API-nøgle (valgfri)", text: $apiKeyInput)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.white)
-
-                if let apiTestStatus {
-                    Text(apiTestStatus)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color(red: 0.45, green: 0.90, blue: 0.72))
-                }
-            }
-        }
-    }
-
     private var securityCard: some View {
-        cardContainer(title: "3. Sikkerhed", symbol: BiometryInfo.symbol) {
+        cardContainer(title: "2. Sikkerhed", symbol: BiometryInfo.symbol) {
             Toggle(isOn: $enableFaceID) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lås appen med \(BiometryInfo.name)")
@@ -219,7 +198,6 @@ struct SetupWizardView: View {
     private func runTest() async {
         testing = true
         errorMessage = nil
-        apiTestStatus = nil
         defer { testing = false }
 
         if let h = URLNormalization.normalize(homeInput, defaultHTTPS: false) {
@@ -233,24 +211,11 @@ struct SetupWizardView: View {
         } else {
             outsideResult = nil
         }
-
-        let trimmedKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
-            model.settings.homeURL = URLNormalization.normalize(homeInput, defaultHTTPS: false) ?? ""
-            model.settings.outsideURL = URLNormalization.normalize(outsideInput, defaultHTTPS: true) ?? ""
-            do {
-                let snap = try await DanthermAPIClient().fetchState(apiKey: trimmedKey)
-                apiTestStatus = "API-nøgle OK · \(snap.levelHeadline) · Indblæsning \(DanthermSnapshot.fmtTemp(snap.displayedSupplyTemp))"
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
     }
 
     private func saveAndContinue() {
         model.settings.homeURL = URLNormalization.normalize(homeInput, defaultHTTPS: false) ?? ""
         model.settings.outsideURL = URLNormalization.normalize(outsideInput, defaultHTTPS: true) ?? ""
-        model.settings.saveAPIKey(apiKeyInput)
         model.settings.faceIDLock = enableFaceID
         model.lock.reloadSettings()
         model.completeSetup()

@@ -8,13 +8,13 @@ struct SettingsSheetView: View {
     @State private var outsideURL: String = ""
     @State private var connectionMode: ConnectionMode = .auto
     @State private var chromeStyle: ChromeStyle = .pill
-    @State private var apiKey: String = ""
     @State private var faceIDLock: Bool = false
     @State private var hideInSwitcher: Bool = true
     @State private var lockAfterSeconds: Int = 0
     @State private var showOnLockScreen: Bool = true
 
     @State private var testing = false
+    @State private var syncing = false
     @State private var statusText: String?
     @State private var statusIsError = false
 
@@ -51,46 +51,48 @@ struct SettingsSheetView: View {
                     Text(connectionMode.hint)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-
-                Section {
-                    SecureField("Indsæt API-nøgle fra Dantherm Control", text: $apiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Ingen API-nøgle gemt endnu – widgets kræver en nøgle fra Adgang → Adgang for programmer (rettighed: Styring).")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-
-                    Toggle("Vis målinger på låseskærm og i StandBy", isOn: $showOnLockScreen)
-
                     Button {
-                        Task { await testConnectionAndAPI() }
+                        Task { await testConnection() }
                     } label: {
                         HStack {
-                            Label(testing ? "Tester…" : "Test adresser og API-nøgle", systemImage: "checkmark.shield")
+                            Label(testing ? "Tester…" : "Test forbindelse", systemImage: "checkmark.shield")
                             Spacer()
                             if testing { ProgressView() }
                         }
                     }
                     .disabled(testing)
+                }
+
+                Section {
+                    LabeledContent("Status", value: model.settings.widgetAuthSummary)
+
+                    Toggle("Vis målinger på låseskærm og i StandBy", isOn: $showOnLockScreen)
 
                     Button {
-                        model.refreshWidgetsInBackground()
-                        statusIsError = false
-                        statusText = "Widgets og Kontrolcenter opdateres nu."
+                        Task {
+                            syncing = true
+                            defer { syncing = false }
+                            let msg = await model.resyncWidgetAccess()
+                            statusIsError = msg.contains("Log ind") || msg.contains("Kunne ikke") || msg.contains("udløb") || msg.contains("Ingen Dantherm")
+                            statusText = msg
+                        }
                     } label: {
-                        Label("Opdatér alle widgets nu", systemImage: "arrow.clockwise")
+                        HStack {
+                            Label(syncing ? "Synkroniserer…" : "Opdatér og synkronisér widgets nu", systemImage: "arrow.clockwise")
+                            Spacer()
+                            if syncing { ProgressView() }
+                        }
                     }
+                    .disabled(syncing)
 
-                    Button {
-                        saveChanges()
-                        dismiss()
-                        model.web.navigateToSection("access")
-                    } label: {
-                        Label("Åbn Adgang i Dantherm Control", systemImage: "key.fill")
+                    DisclosureGroup("Avanceret (nulstil nøgle)") {
+                        Button(role: .destructive) {
+                            model.settings.resetWidgetAuth()
+                            statusIsError = false
+                            statusText = "Gemt adgang nulstillet – den genskabes automatisk ved næste login."
+                        } label: {
+                            Label("Nulstil gemt adgang (genskabes ved næste login)", systemImage: "key.slash")
+                        }
                     }
 
                     if let statusText {
@@ -101,7 +103,7 @@ struct SettingsSheetView: View {
                 } header: {
                     Text("Widgets, Kontrolcenter & Siri")
                 } footer: {
-                    Text("Opret en nøgle med rettigheden 'Styring' under Adgang → Adgang for programmer i Dantherm Control. Nøglen gemmes kun i enhedens nøglering.")
+                    Text("Widgets, Kontrolcenter og Siri aktiveres automatisk ud fra dit login i Dantherm Control – du behøver ikke oprette eller kopiere nøgler manuelt.")
                 }
 
                 Section("Sikkerhed") {
@@ -165,11 +167,11 @@ struct SettingsSheetView: View {
                 outsideURL = model.settings.outsideURL
                 connectionMode = model.settings.connectionMode
                 chromeStyle = model.settings.chromeStyle
-                apiKey = model.settings.readAPIKey()
                 faceIDLock = model.settings.faceIDLock
                 hideInSwitcher = model.settings.hideInSwitcher
                 lockAfterSeconds = model.settings.lockAfterSeconds
                 showOnLockScreen = model.settings.showOnLockScreen
+                model.settings.refreshAuthState()
             }
         }
     }
@@ -179,7 +181,6 @@ struct SettingsSheetView: View {
         model.settings.outsideURL = URLNormalization.normalize(outsideURL, defaultHTTPS: true) ?? ""
         model.settings.connectionMode = connectionMode
         model.settings.chromeStyle = chromeStyle
-        model.settings.saveAPIKey(apiKey)
         model.settings.faceIDLock = faceIDLock
         model.settings.hideInSwitcher = hideInSwitcher
         model.settings.lockAfterSeconds = lockAfterSeconds
@@ -187,7 +188,7 @@ struct SettingsSheetView: View {
         model.applySettingsChanges()
     }
 
-    private func testConnectionAndAPI() async {
+    private func testConnection() async {
         testing = true
         defer { testing = false }
         let normHome = URLNormalization.normalize(homeURL, defaultHTTPS: false)
@@ -205,27 +206,7 @@ struct SettingsSheetView: View {
             parts.append("Udefra: \(r.message)")
             if r.ok { anyOK = true }
         }
-        if !anyOK {
-            statusIsError = true
-            statusText = parts.isEmpty ? "Indtast mindst én adresse." : parts.joined(separator: " · ")
-            return
-        }
-
-        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            model.settings.homeURL = normHome ?? ""
-            model.settings.outsideURL = normOut ?? ""
-            do {
-                let snap = try await DanthermAPIClient().fetchState(apiKey: trimmed)
-                parts.append("API OK (\(snap.levelHeadline), \(DanthermSnapshot.fmtTemp(snap.displayedSupplyTemp)))")
-                statusIsError = false
-            } catch {
-                parts.append("API: \(error.localizedDescription)")
-                statusIsError = true
-            }
-        } else {
-            statusIsError = false
-        }
-        statusText = parts.joined(separator: " · ")
+        statusIsError = !anyOK
+        statusText = parts.isEmpty ? "Indtast mindst én adresse." : parts.joined(separator: " · ")
     }
 }

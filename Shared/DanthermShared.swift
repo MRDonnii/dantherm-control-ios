@@ -224,6 +224,12 @@ enum SharedSettings {
         if let apiKey = KeychainStore.get(.apiKey), !apiKey.isEmpty {
             KeychainStore.set(apiKey, for: .apiKey)
         }
+        if let cookie = KeychainStore.get(.sessionCookie), !cookie.isEmpty {
+            KeychainStore.set(cookie, for: .sessionCookie)
+        }
+        if let csrf = KeychainStore.get(.sessionCSRF), !csrf.isEmpty {
+            KeychainStore.set(csrf, for: .sessionCSRF)
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 }
@@ -233,8 +239,15 @@ enum SharedSettings {
 enum KeychainStore {
     enum Key: String {
         case apiKey = "dt.apiKey"
+        case sessionCookie = "dt.sessionCookie"
+        case sessionCSRF = "dt.sessionCSRF"
+        case autoKeyCreated = "dt.autoKeyCreated"
         case homeURL = "dt.homeURL"
         case outsideURL = "dt.outsideURL"
+    }
+
+    static var hasAnyAuthCredential: Bool {
+        !(get(.apiKey)?.isEmpty ?? true) || !(get(.sessionCookie)?.isEmpty ?? true)
     }
 
     static var accessGroup: String? {

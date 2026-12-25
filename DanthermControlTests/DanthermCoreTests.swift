@@ -124,4 +124,28 @@ final class DanthermCoreTests: XCTestCase {
         XCTAssertNil(DTShared.defaults.object(forKey: "dt.outsideURL"))
         XCTAssertEqual(SharedSettings.outsideURL, "")
     }
+
+    func testAutoAuthAndNoManualTokenCopy() {
+        let msg = DanthermAPIError.missingAPIKey.errorDescription ?? ""
+        XCTAssertTrue(msg.contains("log ind"))
+        XCTAssertFalse(msg.contains("Adgang for programmer"))
+        XCTAssertFalse(msg.contains("API-nøgle"))
+
+        XCTAssertEqual(DanthermAPIClient.sanitizedKeyName(deviceName: "Min \"iPhone\""), "Dantherm iOS (Min iPhone)")
+        XCTAssertEqual(DanthermAPIClient.sanitizedKeyName(deviceName: "   "), "Dantherm iOS (iPhone)")
+        let longName = DanthermAPIClient.sanitizedKeyName(deviceName: String(repeating: "A", count: 60))
+        XCTAssertLessThanOrEqual(longName.count, 48)
+
+        let prevKey = KeychainStore.get(.apiKey)
+        let prevCookie = KeychainStore.get(.sessionCookie)
+        defer {
+            KeychainStore.set(prevKey, for: .apiKey)
+            KeychainStore.set(prevCookie, for: .sessionCookie)
+        }
+        KeychainStore.set(nil, for: .apiKey)
+        KeychainStore.set(nil, for: .sessionCookie)
+        XCTAssertFalse(KeychainStore.hasAnyAuthCredential)
+        KeychainStore.set("sid=demo", for: .sessionCookie)
+        XCTAssertTrue(KeychainStore.hasAnyAuthCredential)
+    }
 }

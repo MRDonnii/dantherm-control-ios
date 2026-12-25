@@ -57,7 +57,7 @@ Med et gratis Apple ID udløber profilen efter 7 dage. Kør blot `./tools/reinst
 ## Opsætning i appen
 
 1. Indtast din **hjemmeadresse** (fx `http://dantherm.local:8080` eller din Pi's lokal-IP) og eventuelt din **udeadresse** (fx Tailscale HTTPS `https://dantherm.example.ts.net`).
-2. **Til Widgets, Kontrolcenter og Siri:** Opret en API-nøgle i Dantherm Control under *Adgang → Adgang for programmer* med rettigheden **Styring** (`control`), og indsæt den i appens opsætning eller under *App-indstillinger*. Nøglen gemmes kun i enhedens nøglering (aldrig i iCloud-backup).
+2. **Log ind som normalt i appen:** Widgets, Kontrolcenter og Siri aktiveres automatisk ud fra dit login (appen gemmer login-sessionen sikkert i enhedens nøglering og opretter ved administrator-login automatisk én enhedsnøgle med rettigheden `control`). Du behøver ikke oprette eller kopiere nøgler manuelt.
 3. *(Valgfrit)* Slå **Face ID-lås** til under *Sikkerhed*.
 
 ## Projektstruktur
