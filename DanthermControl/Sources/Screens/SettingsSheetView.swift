@@ -58,6 +58,12 @@ struct SettingsSheetView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
+                    if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Ingen API-nøgle gemt endnu – widgets kræver en nøgle fra Adgang → Adgang for programmer (rettighed: Styring).")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+
                     Toggle("Vis målinger på låseskærm og i StandBy", isOn: $showOnLockScreen)
 
                     Button {
@@ -134,6 +140,7 @@ struct SettingsSheetView: View {
                     }
                     LabeledContent("Version", value: "\(AppInfo.version) (\(AppInfo.build))")
                     LabeledContent("App Group", value: DTShared.hasAppGroup ? "Aktiv" : "Keychain-reserve")
+                    LabeledContent("Keychain-deling", value: KeychainStore.isSharedGroupAvailable ? "Aktiv" : "Privat")
                     if let kind = model.activeKind {
                         LabeledContent("Aktiv forbindelse", value: kind.rawValue)
                     }

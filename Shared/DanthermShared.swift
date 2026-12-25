@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import WidgetKit
 
 /// Fælles konfiguration for hovedappen og WidgetKit/Kontrolcenter-udvidelsen.
 /// App Group og Keychain Access Group udledes dynamisk fra `DTAppBundleID` i Info.plist,
@@ -110,24 +111,44 @@ enum SharedSettings {
 
     static var homeURL: String {
         get {
-            let v = d.string(forKey: K.homeURL) ?? KeychainStore.get(.homeURL) ?? ""
-            return v.trimmingCharacters(in: .whitespacesAndNewlines)
+            for store in [d, UserDefaults.standard] {
+                if let v = store.string(forKey: K.homeURL)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !v.isEmpty {
+                    return v
+                }
+            }
+            return KeychainStore.get(.homeURL)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
         set {
             let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            d.set(cleaned, forKey: K.homeURL)
+            if cleaned.isEmpty {
+                d.removeObject(forKey: K.homeURL)
+                if d !== UserDefaults.standard { UserDefaults.standard.removeObject(forKey: K.homeURL) }
+            } else {
+                d.set(cleaned, forKey: K.homeURL)
+            }
             KeychainStore.set(cleaned.isEmpty ? nil : cleaned, for: .homeURL)
         }
     }
 
     static var outsideURL: String {
         get {
-            let v = d.string(forKey: K.outsideURL) ?? KeychainStore.get(.outsideURL) ?? ""
-            return v.trimmingCharacters(in: .whitespacesAndNewlines)
+            for store in [d, UserDefaults.standard] {
+                if let v = store.string(forKey: K.outsideURL)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !v.isEmpty {
+                    return v
+                }
+            }
+            return KeychainStore.get(.outsideURL)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
         set {
             let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            d.set(cleaned, forKey: K.outsideURL)
+            if cleaned.isEmpty {
+                d.removeObject(forKey: K.outsideURL)
+                if d !== UserDefaults.standard { UserDefaults.standard.removeObject(forKey: K.outsideURL) }
+            } else {
+                d.set(cleaned, forKey: K.outsideURL)
+            }
             KeychainStore.set(cleaned.isEmpty ? nil : cleaned, for: .outsideURL)
         }
     }
@@ -182,6 +203,29 @@ enum SharedSettings {
         get { d.bool(forKey: K.setupDone) }
         set { d.set(newValue, forKey: K.setupDone) }
     }
+
+    /// Flytter eksisterende indstillinger og API-nøgle (fx fra v1.0.0 uden fungerende App Group/Keychain-deling)
+    /// over i de delte lag, så widgets straks kan læse dem uden genindtastning.
+    static func syncToSharedStores() {
+        let currentHome = homeURL
+        if !currentHome.isEmpty {
+            homeURL = currentHome
+        }
+        let currentOutside = outsideURL
+        if !currentOutside.isEmpty {
+            outsideURL = currentOutside
+        }
+        let modeRaw = d.string(forKey: K.connectionMode)
+            ?? UserDefaults.standard.string(forKey: K.connectionMode)
+            ?? ""
+        if let mode = ConnectionMode(rawValue: modeRaw) {
+            d.set(mode.rawValue, forKey: K.connectionMode)
+        }
+        if let apiKey = KeychainStore.get(.apiKey), !apiKey.isEmpty {
+            KeychainStore.set(apiKey, for: .apiKey)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
 }
 
 /// Enhedslåst Keychain delt mellem hovedappen og WidgetKit via `keychain-access-groups`.
@@ -198,7 +242,24 @@ enum KeychainStore {
               !prefix.isEmpty, !prefix.hasPrefix("$(") else {
             return nil
         }
-        return prefix + DTShared.appBundleID + ".shared"
+        return prefix + "dk.danthermcontrol.shared"
+    }
+
+    static var isSharedGroupAvailable: Bool {
+        guard let group = accessGroup else { return false }
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "dk.danthermcontrol",
+            kSecAttrAccount as String: "dt.sharedProbe",
+            kSecAttrAccessGroup as String: group,
+        ]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = Data("1".utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        SecItemDelete(base as CFDictionary)
+        return status == errSecSuccess
     }
 
     private static func baseQuery(_ key: Key, group: String?) -> [String: Any] {
@@ -221,7 +282,8 @@ enum KeychainStore {
             var out: AnyObject?
             if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
                let data = out as? Data {
-                return String(decoding: data, as: UTF8.self)
+                let value = String(decoding: data, as: UTF8.self)
+                if !value.isEmpty { return value }
             }
             if group == nil { break }
         }

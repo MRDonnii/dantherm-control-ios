@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.$(APP_BUNDLE_ID)</string>
+		<string>group.dk.danthermcontrol.app</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared</string>
+		<string>$(AppIdentifierPrefix)dk.danthermcontrol.shared</string>
 	</array>
 </dict>
 </plist>

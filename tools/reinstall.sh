@@ -48,7 +48,10 @@ while [ $# -gt 0 ]; do
 done
 
 mkdir -p build/logs
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d)
+LOCAL_PROJECT_YML="$ROOT/project.local.yml"
+LOCAL_SPEC_DIR="$ROOT/build/local-spec"
+trap 'rm -rf "$TMP" "$LOCAL_PROJECT_YML" "$LOCAL_SPEC_DIR"' EXIT
 say() { echo "[$(date '+%H:%M:%S')] $*"; }
 
 # ---------- værktøjer ----------
@@ -64,11 +67,11 @@ if ! command -v xcodegen >/dev/null; then
   command -v xcodegen >/dev/null || { echo "FEJL: XcodeGen mangler (brew install xcodegen)."; exit 4; }
 fi
 say "$(xcodebuild -version | head -1), XcodeGen $(xcodegen --version 2>/dev/null | awk '{print $NF}')"
-xcodegen generate --quiet --spec project.yml || { echo "FEJL: xcodegen generate fejlede"; exit 5; }
 
 COMMON=(-project DanthermControl.xcodeproj -scheme DanthermControl -derivedDataPath build/DerivedData)
 
 if [ "$RUN_TESTS" = 1 ]; then
+  xcodegen generate --quiet --spec project.yml || { echo "FEJL: xcodegen generate fejlede"; exit 5; }
   SIM=$(xcrun simctl list devices available -j | /usr/bin/python3 -c 'import json,sys
 d=json.load(sys.stdin).get("devices",{})
 for rt, items in sorted(d.items(), reverse=True):
@@ -87,6 +90,7 @@ for rt, items in sorted(d.items(), reverse=True):
 fi
 
 if [ "$UNSIGNED" = 1 ]; then
+  xcodegen generate --quiet --spec project.yml || { echo "FEJL: xcodegen generate fejlede"; exit 5; }
   say "bygger uden signering (generic iOS)"
   if xcodebuild "${COMMON[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build > build/logs/build-unsigned.log 2>&1; then
     say "OK: build/DerivedData/Build/Products/Release-iphoneos/DanthermControl.app (usigneret)"; exit 0
@@ -134,6 +138,31 @@ if [ -z "$BUNDLE_ID" ]; then
 fi
 say "bundle-id: $BUNDLE_ID"
 
+# ---------- lokal spec med bogstavelig App Group til Xcode Automatic Signing ----------
+mkdir -p "$LOCAL_SPEC_DIR"
+/usr/bin/python3 - "$ROOT" "$BUNDLE_ID" "$LOCAL_SPEC_DIR" "$LOCAL_PROJECT_YML" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+bundle_id = sys.argv[2]
+spec_dir = pathlib.Path(sys.argv[3])
+project_yml = pathlib.Path(sys.argv[4])
+
+app_ent = (root / "DanthermControl/DanthermControl.entitlements").read_text(encoding="utf-8")
+app_ent = app_ent.replace("group.dk.danthermcontrol.app", f"group.{bundle_id}")
+(spec_dir / "DanthermControl.entitlements").write_text(app_ent, encoding="utf-8")
+
+wid_ent = (root / "Widgets/DanthermWidgets.entitlements").read_text(encoding="utf-8")
+wid_ent = wid_ent.replace("group.dk.danthermcontrol.app", f"group.{bundle_id}")
+(spec_dir / "DanthermWidgets.entitlements").write_text(wid_ent, encoding="utf-8")
+
+proj = (root / "project.yml").read_text(encoding="utf-8")
+proj = proj.replace('APP_BUNDLE_ID: "dk.danthermcontrol.app"', f'APP_BUNDLE_ID: "{bundle_id}"')
+proj = proj.replace("path: DanthermControl/DanthermControl.entitlements", "path: build/local-spec/DanthermControl.entitlements")
+proj = proj.replace("path: Widgets/DanthermWidgets.entitlements", "path: build/local-spec/DanthermWidgets.entitlements")
+project_yml.write_text(proj, encoding="utf-8")
+PY
+xcodegen generate --quiet --spec "$LOCAL_PROJECT_YML" || { echo "FEJL: xcodegen generate fejlede"; exit 5; }
+
 # ---------- iPhone / iPad ----------
 xcrun devicectl list devices --json-output "$TMP/dev.json" >/dev/null 2>&1 || true
 PICK=$(/usr/bin/python3 - "$TMP/dev.json" "$DEVICE" <<'PY'
@@ -176,6 +205,13 @@ if ! xcodebuild "${COMMON[@]}" -configuration Release -destination "platform=iOS
   echo "FEJL: bygning/signering fejlede (build/logs/build.log)"; exit 5
 fi
 APP="build/DerivedData/Build/Products/Release-iphoneos/DanthermControl.app"
+say "tjekker delte rettigheder i signaturen"
+for target in "$APP" "$APP/PlugIns/DanthermWidgets.appex"; do
+  if [ -e "$target" ]; then
+    echo "--- $(basename "$target") ---"
+    codesign -d --entitlements :- "$target" 2>/dev/null | grep -A3 -E 'application-groups|keychain-access-groups' || echo "  (ingen application-groups/keychain-access-groups fundet)"
+  fi
+done
 rm -rf build/ipa && mkdir -p build/ipa/Payload && ditto "$APP" build/ipa/Payload/DanthermControl.app && (cd build/ipa && zip -qry ../DanthermControl.ipa Payload) && rm -rf build/ipa
 EXP=$(security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw -o - - 2>/dev/null || echo "?")
 say "signeret: $APP (profil udløber $EXP) · build/DanthermControl.ipa"

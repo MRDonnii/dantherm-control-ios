@@ -51,6 +51,7 @@ final class AppModel {
     }
 
     func onAppLaunch() {
+        SharedSettings.syncToSharedStores()
         lock.start()
         consumePendingDeepLink()
         if settings.setupCompleted && settings.hasAnyAddress {

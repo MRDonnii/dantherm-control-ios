@@ -93,4 +93,35 @@ final class DanthermCoreTests: XCTestCase {
         XCTAssertTrue(m.locked)
         XCTAssertTrue(m.shouldPrompt)
     }
+
+    func testSharedSettingsIgnoresEmptyAndClearsCleanly() {
+        let prevHome = SharedSettings.homeURL
+        let prevOutside = SharedSettings.outsideURL
+        defer {
+            SharedSettings.homeURL = prevHome
+            SharedSettings.outsideURL = prevOutside
+        }
+
+        SharedSettings.homeURL = ""
+        XCTAssertNil(DTShared.defaults.object(forKey: "dt.homeURL"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "dt.homeURL"))
+        XCTAssertEqual(SharedSettings.homeURL, "")
+
+        // En tom streng i App Group må ikke skygge for en gyldig værdi i standard-store
+        DTShared.defaults.set("", forKey: "dt.homeURL")
+        UserDefaults.standard.set("http://192.0.2.10:8080", forKey: "dt.homeURL")
+        XCTAssertEqual(SharedSettings.homeURL, "http://192.0.2.10:8080")
+
+        // Ved sletning med tom streng skal begge stores ryddes
+        SharedSettings.homeURL = "   "
+        XCTAssertNil(DTShared.defaults.object(forKey: "dt.homeURL"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "dt.homeURL"))
+        XCTAssertEqual(SharedSettings.homeURL, "")
+
+        SharedSettings.outsideURL = "  https://dantherm.example.ts.net  "
+        XCTAssertEqual(SharedSettings.outsideURL, "https://dantherm.example.ts.net")
+        SharedSettings.outsideURL = ""
+        XCTAssertNil(DTShared.defaults.object(forKey: "dt.outsideURL"))
+        XCTAssertEqual(SharedSettings.outsideURL, "")
+    }
 }

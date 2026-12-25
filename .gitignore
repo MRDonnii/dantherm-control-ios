@@ -1,5 +1,9 @@
 .DS_Store
 .local.env
+.local-*.yml
+.local-*.entitlements
+project.local.yml
+build-local/
 build/
 *.xcodeproj/
 *.xcworkspace/
