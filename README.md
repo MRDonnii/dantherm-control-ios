@@ -10,7 +10,7 @@ En rigtig iOS-app til [Dantherm Control](https://github.com/MRDonnii/dantherm-co
 - **Automatisk hjemme / udefra:** Prøver dit lokale netværk først (2 s) og skifter automatisk til din eksterne adresse (fx Tailscale HTTPS), når du er ude — og skifter stille tilbage til LAN, når du kommer hjem (`NWPathMonitor`).
 - **Face ID / Touch ID-lås:** Valgfri låseskærm i eget vindue over hele appen, inkl. skjuling i app-skifteren.
 - **Widgets (hjemmeskærm, låseskærm & StandBy):**
-  - *Small, Medium og Large* med live blæsertrin, ude/indblæsning/udsugning/afkast, varmegenvinding %, CO₂, fugt, eftervarme og frostlås — samt interaktive knapper (**Quick Boost**, **Pejs**, **Bål i haven**, **Auto**) direkte på widgetten.
+  - *Small, Medium og Large* viser blæsertrin, driftsårsag på dansk, luftens vej (ude → indblæst, udsug → afkast), varmegenvinding, CO₂, fugt og eftervarme. Felter uden data skjules. Widgetten er ren visning uden styreknapper.
   - *Låseskærm & StandBy* (Inline, Circular, Rectangular) med Smart Stack-relevans ved alarmer, frostlås eller aktive hurtigtilstande.
 - **Kontrolcenter (iOS 18+), Siri & Genveje:**
   - Toggles i Kontrolcenter / på låseskærm / Action Button for **Quick Boost**, **Pejs** og **Bål i haven**, plus genvej til at åbne en valgt fane.

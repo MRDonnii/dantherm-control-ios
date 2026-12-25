@@ -90,6 +90,71 @@ struct DanthermSnapshot: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// Kort dansk statuslinje: første alarm eller en oversat driftsårsag.
+    var statusText: String {
+        if let alarm = alarms.first { return alarm }
+        return Self.danishReason(effectiveReason) ?? (isAutoMode ? "Automatisk styring" : "Manuelt valgt trin")
+    }
+
+    /// Gatewayens årsag blander dansk og interne engelske tekster ("…; Upshift delay").
+    /// Kendte led oversættes, ukendte engelske led udelades. `nil`, hvis intet er tilbage.
+    static func danishReason(_ raw: String) -> String? {
+        var parts: [String] = []
+        for piece in raw.components(separatedBy: "; ") {
+            // Kun anlæggets egne RH/CO2-årsager er kommaseparerede; danske sætninger må ikke deles.
+            let isList = piece.hasPrefix("RH ") || piece.hasPrefix("CO2 ")
+            for item in isList ? piece.components(separatedBy: ", ") : [piece] {
+                if let text = translateReason(item.trimmingCharacters(in: .whitespacesAndNewlines)), !parts.contains(text) {
+                    parts.append(text)
+                }
+            }
+        }
+        let joined = parts.joined(separator: " · ")
+        guard let first = joined.first else { return nil }
+        return first.uppercased() + String(joined.dropFirst())
+    }
+
+    private static let knownReasons: [String: String] = [
+        "Upshift delay": "skruer snart op",
+        "Downshift delay": "skruer snart ned",
+        "Hysteresis": "holder trinnet lidt endnu",
+        "Boost hold": "holder trinnet lidt endnu",
+        "RH/CO2 normal": "Luften er fin",
+        "HA offline": "Kører på egne følere",
+        "Controller starting": "Starter op",
+        "No enabled control measurements": "Normal ventilation",
+        "No Home Assistant room data": "Kører på egne følere",
+        "HA room data stale": "Kører på egne følere",
+        "Local Auto fallback": "Kører på egne følere",
+        "venter på nye data fra HA": "venter på nye rumdata",
+    ]
+
+    private static func translateReason(_ text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        if let known = knownReasons[text] { return known }
+        if text.hasPrefix("Badeværelse RH") { return "Badeværelset tørres ud" }
+        if let m = captures("^RH rise (.+) \\+", in: text) { return "Fugten stiger i \(m[0])" }
+        if let m = captures("^RH ([0-9]+)[0-9.]*% >", in: text) { return "Høj luftfugtighed (\(m[0]) %)" }
+        if text.hasPrefix("RH "), text.contains("ignoreret") { return "Udeluften kan ikke tørre luften" }
+        if let m = captures("^RH (.+) ([0-9]+)[0-9.]*% /", in: text) { return "Fugt i \(m[0]): \(m[1]) %" }
+        if let m = captures("^CO2 ([0-9]+) ppm", in: text) { return "Højt CO₂ (\(m[0]) ppm)" }
+        if let m = captures("^CO2 (.+?) ([0-9]+)(?: \\(grænse [0-9]+\\))? \\([^)]*\\)$", in: text) {
+            return "CO₂ i \(m[0]): \(m[1]) ppm"
+        }
+        if let m = captures("^PM2\\.5 (.+) ([0-9]+) µg", in: text) { return "Partikler i \(m[0]): \(m[1]) µg/m³" }
+        if text.hasPrefix("Ferie mode") { return text.replacingOccurrences(of: "Ferie mode", with: "Ferie") }
+        let english = "(?i)\\b(delay|hysteresis|fallback|stale|demand|enabled|disabled|measurements|starting|rise|unknown|waiting|the|with)\\b"
+        return text.range(of: english, options: .regularExpression) == nil ? text : nil
+    }
+
+    private static func captures(_ pattern: String, in text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (1..<match.numberOfRanges).compactMap { index in
+            Range(match.range(at: index), in: text).map { String(text[$0]) }
+        }
+    }
+
     var siriSummary: String {
         var parts: [String] = []
         if standbyActive {
@@ -149,7 +214,7 @@ struct DanthermSnapshot: Codable, Equatable, Sendable {
             fanStepCount: 6,
             effectiveLevel: 2,
             manualLevel: 2,
-            effectiveReason: "Normal drift",
+            effectiveReason: "Luften er fin · normal ventilation",
             outdoorTemp: 4.2,
             supplyTemp: 19.6,
             extractTemp: 21.4,
@@ -189,6 +254,9 @@ extension DanthermSnapshot {
         guard let root = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
             throw DanthermAPIError.invalidResponse("Svaret var ikke et gyldigt JSON-objekt")
         }
+        // En API-nøgle giver kun adgang til `/api/controller/state`. Dér ligger luftens temperaturer IKKE under
+        // enhedens egne navne (`outdoor_temp` m.fl. findes kun i `unit` i `/api/live`), men som `recovery_*`,
+        // `extract_air_temperature` og `actual_supply_air_temperature`.
         // `/api/live` pakker tilstanden ind i `controller` + `unit`, mens `/api/controller/state` er flad (evt. med `unit`).
         let ctrl = (root["controller"] as? [String: Any]) ?? root
         let unit = (root["unit"] as? [String: Any]) ?? (ctrl["unit"] as? [String: Any]) ?? [:]
@@ -243,7 +311,10 @@ extension DanthermSnapshot {
 
         let rawAlarms: [String] = {
             if let list = ctrl["diagnostics_alarms"] as? [[String: Any]] {
-                return list.compactMap { ($0["title"] as? String) ?? ($0["message"] as? String) ?? ($0["code"] as? String) }
+                // Gatewayen sender {code, severity, text, since}. "info" er oplysning, ikke en alarm.
+                return list
+                    .filter { ($0["severity"] as? String) != "info" }
+                    .compactMap { ($0["text"] as? String) ?? ($0["title"] as? String) ?? ($0["message"] as? String) ?? ($0["code"] as? String) }
             }
             if let list = ctrl["diagnostics_alarms"] as? [String] {
                 return list
@@ -263,28 +334,28 @@ extension DanthermSnapshot {
             fetchedAt: now,
             sourceLabel: sourceLabel,
             available: boolVal("available", "bus_traffic") || dbl("outdoor_temp", "outdoor_temperature", "supply_temperature", "effective_level") != nil,
-            busTraffic: boolVal("bus_traffic") || dbl("bus_last_frame_age") != nil,
+            busTraffic: boolVal("bus_traffic", "rs485_healthy") || dbl("bus_last_frame_age") != nil,
             mode: mode,
             smartInputsOnline: boolVal("smart_inputs_online"),
             fanStepCount: steps,
             effectiveLevel: intVal("effective_level", "fan_level"),
             manualLevel: intVal("manual_level"),
             effectiveReason: strVal("effective_reason", "controller_decision_reason") ?? defaultReason,
-            outdoorTemp: dbl("outdoor_temp", "outdoor_temperature"),
-            supplyTemp: dbl("supply_temperature", "actual_supply_before_heater_temperature"),
-            extractTemp: dbl("extract_temp", "extract_temperature"),
-            exhaustTemp: dbl("exhaust_temp", "exhaust_temperature"),
-            supplyAfterHeaterTemp: dbl("supply_after_heater_temperature", "afterheat_air_temp_c"),
+            outdoorTemp: dbl("recovery_outdoor_temperature", "outdoor_temp", "outdoor_temperature"),
+            supplyTemp: dbl("supply_temperature", "supply_temp", "actual_supply_before_heater_temperature"),
+            extractTemp: dbl("extract_air_temperature", "extract_temp", "extract_temperature"),
+            exhaustTemp: dbl("recovery_exhaust_temperature", "exhaust_temp", "exhaust_temperature"),
+            supplyAfterHeaterTemp: dbl("actual_supply_air_temperature", "hac1_t2ah_temperature", "supply_after_heater_temperature", "heating_coil_after_temperature"),
             recoveryPercent: dbl("supply_recovery_percent", "heat_recovery_efficiency"),
-            maxRoomCO2: dbl("max_room_co2", "co2"),
-            maxRoomCO2Room: strVal("max_room_co2_room"),
-            humidity: dbl("max_room_rh", "humidity"),
-            supplyFanPercent: dbl("supply_fan_percent", "actual_supply_fan_percent"),
-            extractFanPercent: dbl("extract_fan_percent", "actual_extract_fan_percent"),
+            maxRoomCO2: dbl("smart_max_co2", "max_room_co2", "co2_measured", "co2"),
+            maxRoomCO2Room: strVal("smart_max_co2_room", "max_room_co2_room"),
+            humidity: dbl("smart_max_rh", "max_room_rh", "humidity"),
+            supplyFanPercent: dbl("actual_fan_supply_percent", "supply_fan_percent", "fan_supply_percent"),
+            extractFanPercent: dbl("actual_fan_extract_percent", "extract_fan_percent", "fan_extract_percent"),
             housePressurePa: dbl("house_pressure_pa"),
-            afterheatEnabled: boolVal("afterheat_enabled") || (dbl("afterheat_target_c", "afterheat_setpoint") ?? 0) > 0,
-            afterheatTargetC: dbl("afterheat_target_c", "afterheat_setpoint"),
-            afterheatValvePercent: dbl("afterheat_valve_percent", "afterheat_valve_position_pct"),
+            afterheatEnabled: boolVal("afterheat_enabled"),
+            afterheatTargetC: dbl("afterheat_target", "afterheat_target_c", "afterheat_setpoint"),
+            afterheatValvePercent: dbl("actual_afterheat_valve_percent", "afterheat_valve_percent"),
             frostLockActive: boolVal("afterheat_frost_lock", "frost_lock_active"),
             frostLockFloorC: dbl("afterheat_frost_lock_floor", "frost_lock_min_setpoint_c"),
             quickBoostActive: boolVal("quick_boost_active") || qbSec > 0,
@@ -297,7 +368,7 @@ extension DanthermSnapshot {
             bonfireRemainingSec: bonSec,
             standbyActive: standby,
             standbyRemainingSec: sbSec,
-            vacationActive: boolVal("vacation_enabled"),
+            vacationActive: boolVal("vacation_active", "vacation_enabled"),
             alarms: rawAlarms
         )
     }

@@ -13,37 +13,41 @@ struct DanthermHomeWidget: Widget {
                 }
         }
         .configurationDisplayName("Dantherm Control")
-        .description("Live temperaturer, varmegenvinding, frostlås og status fra dit ventilationsanlæg.")
+        .description("Blæsertrin, temperaturer, varmegenvinding og luftkvalitet fra dit ventilationsanlæg.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
+/// Rolig palet: farve bruges kun til at skelne luftstrømmene og til advarsler.
+private enum Palette {
+    static let outdoor = Color(red: 0.50, green: 0.76, blue: 0.96)
+    static let supply = Color(red: 0.96, green: 0.74, blue: 0.47)
+    static let extract = Color(red: 0.91, green: 0.82, blue: 0.63)
+    static let exhaust = Color(red: 0.66, green: 0.75, blue: 0.85)
+    static let good = Color(red: 0.52, green: 0.84, blue: 0.68)
+    static let active = Color(red: 0.98, green: 0.70, blue: 0.40)
+    static let alarm = Color(red: 1.00, green: 0.50, blue: 0.47)
+    static let secondary = Color.white.opacity(0.68)
+    static let tertiary = Color.white.opacity(0.52)
+    static let card = Color.white.opacity(0.07)
+}
+
 struct DanthermWidgetBackdrop: View {
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.086, green: 0.196, blue: 0.290),
-                    Color(red: 0.047, green: 0.110, blue: 0.180),
-                    Color(red: 0.027, green: 0.059, blue: 0.106),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            RadialGradient(
-                colors: [Color(red: 0.133, green: 0.722, blue: 1.0).opacity(0.28), .clear],
-                center: .topLeading,
-                startRadius: 4,
-                endRadius: 210
-            )
-            RadialGradient(
-                colors: [Color(red: 1.0, green: 0.541, blue: 0.169).opacity(0.22), .clear],
-                center: .bottomTrailing,
-                startRadius: 4,
-                endRadius: 190
-            )
-        }
+        LinearGradient(
+            colors: [
+                Color(red: 0.106, green: 0.188, blue: 0.267),
+                Color(red: 0.059, green: 0.106, blue: 0.161),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
+}
+
+private struct WidgetMetric: Identifiable {
+    let id: String
+    let value: String
 }
 
 private struct DanthermHomeWidgetView: View {
@@ -52,272 +56,314 @@ private struct DanthermHomeWidgetView: View {
 
     var body: some View {
         if let snap = entry.snapshot {
-            switch family {
-            case .systemSmall:
-                smallView(snap)
-            case .systemMedium:
-                mediumView(snap)
-            default:
-                largeView(snap)
+            Group {
+                switch family {
+                case .systemSmall:
+                    smallView(snap)
+                case .systemMedium:
+                    mediumView(snap)
+                default:
+                    largeView(snap)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .widgetURL(URL(string: "dantherm://tab/overview"))
         } else {
             unconfiguredView
         }
     }
 
+    // MARK: Størrelser
+
     private func smallView(_ s: DanthermSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "wind")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-                Text("Dantherm")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                Spacer(minLength: 2)
-                Button(intent: RefreshDanthermWidgetIntent()) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.65))
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer(minLength: 0)
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(s.levelHeadline)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .minimumScaleFactor(0.75)
-                    .lineLimit(1)
-                if let rec = s.recoveryPercent {
-                    Text("\(Int(rec.rounded()))%")
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(Color(red: 0.42, green: 0.90, blue: 0.65))
-                }
-            }
-
-            badgePill(s)
-
-            Spacer(minLength: 0)
-
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                Text(DanthermSnapshot.fmtTemp(s.outdoorTemp))
-                    .foregroundStyle(Color(red: 0.35, green: 0.78, blue: 1.0))
-                Image(systemName: "arrow.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.5))
-                Text(DanthermSnapshot.fmtTemp(s.displayedSupplyTemp))
-                    .foregroundStyle(Color(red: 1.0, green: 0.70, blue: 0.34))
+                badge(s)
+                Spacer(minLength: 2)
+                refreshButton
             }
-            .font(.subheadline.weight(.semibold).monospacedDigit())
-            .lineLimit(1)
+            Spacer(minLength: 4)
+            headline(s, size: 30)
+            if let recovery = s.recoveryPercent {
+                Text("\(percent(recovery)) genvinding")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.good)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 4)
+            HStack(alignment: .bottom, spacing: 8) {
+                if let outdoor = s.outdoorTemp {
+                    temperature("Ude", outdoor, Palette.outdoor, size: 18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let supply = s.displayedSupplyTemp {
+                    temperature("Indblæst", supply, Palette.supply, size: 18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
-        .widgetURL(URL(string: "dantherm://tab/overview"))
     }
 
     private func mediumView(_ s: DanthermSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "wind")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-                Text(s.levelHeadline)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                badgePill(s)
-                if let rem = s.activeCountdownSeconds.flatMap(DanthermSnapshot.fmtRemaining) {
-                    Text(rem)
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.34))
-                }
-                Spacer(minLength: 2)
-                Button(intent: RefreshDanthermWidgetIntent()) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 0) {
+            header(s, headlineSize: 24, ringSize: 42, statusLines: 1)
+            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                airflow(nil, from: ("Ude", s.outdoorTemp, Palette.outdoor),
+                        to: ("Indblæst", s.displayedSupplyTemp, Palette.supply))
+                airflow(nil, from: ("Udsug", s.extractTemp, Palette.extract),
+                        to: ("Afkast", s.exhaustTemp, Palette.exhaust))
             }
-
-            HStack {
-                tempCol("Ude", s.outdoorTemp, Color(red: 0.35, green: 0.78, blue: 1.0))
-                Spacer()
-                tempCol("Indblæs", s.displayedSupplyTemp, Color(red: 1.0, green: 0.70, blue: 0.34))
-                Spacer()
-                tempCol("Udsug", s.extractTemp, Color(red: 0.98, green: 0.84, blue: 0.48))
-                Spacer()
-                tempCol("Afkast", s.exhaustTemp, Color(red: 0.56, green: 0.78, blue: 0.96))
-                Spacer()
-                tempCol("Genv.", s.recoveryPercent, Color(red: 0.42, green: 0.90, blue: 0.65), isPercent: true)
+            Spacer(minLength: 4)
+            HStack(spacing: 12) {
+                ForEach(compactMetrics(s)) { metric in
+                    HStack(spacing: 4) {
+                        Text(metric.id).foregroundStyle(Palette.tertiary)
+                        Text(metric.value).foregroundStyle(.white.opacity(0.88))
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(entry.updatedText(s)).foregroundStyle(Palette.tertiary)
             }
-
-            Text(s.effectiveReason)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.76))
-                .lineLimit(2)
-
-            Spacer(minLength: 0)
-
-            statusLine(s)
+            .font(.system(size: 11, weight: .medium).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
         }
-        .widgetURL(URL(string: "dantherm://tab/overview"))
     }
 
     private func largeView(_ s: DanthermSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "wind")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-                    Text("Dantherm Control")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                }
-                Spacer()
-                badgePill(s)
-                Button(intent: RefreshDanthermWidgetIntent()) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.65))
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(alignment: .firstTextBaseline) {
-                Text(s.levelHeadline)
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(.white)
-                if let rem = s.activeCountdownSeconds.flatMap(DanthermSnapshot.fmtRemaining) {
-                    Text("· \(rem)")
-                        .font(.headline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.34))
-                }
-                Spacer()
-                if let rec = s.recoveryPercent {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("\(Int(rec.rounded())) %")
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(Color(red: 0.42, green: 0.90, blue: 0.65))
-                        Text("Genvinding")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+        let metrics = fullMetrics(s)
+        return VStack(alignment: .leading, spacing: 8) {
+            header(s, headlineSize: 30, ringSize: 52, statusLines: 2)
+            Spacer(minLength: 0)
+            airflow("Frisk luft ind", from: ("Ude", s.outdoorTemp, Palette.outdoor),
+                    to: ("Indblæst", s.displayedSupplyTemp, Palette.supply))
+            airflow("Brugt luft ud", from: ("Udsug", s.extractTemp, Palette.extract),
+                    to: ("Afkast", s.exhaustTemp, Palette.exhaust))
+            if !metrics.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    ForEach(metrics) { metric in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(metric.id)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Palette.tertiary)
+                            Text(metric.value)
+                                .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.92))
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Palette.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                 }
             }
-
-            Text(s.effectiveReason)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.76))
-                .lineLimit(2)
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                metricTile("Udeluft", DanthermSnapshot.fmtTemp(s.outdoorTemp), Color(red: 0.35, green: 0.78, blue: 1.0))
-                metricTile("Indblæsning", DanthermSnapshot.fmtTemp(s.displayedSupplyTemp), Color(red: 1.0, green: 0.70, blue: 0.34))
-                metricTile("Udsugning", DanthermSnapshot.fmtTemp(s.extractTemp), Color(red: 0.98, green: 0.84, blue: 0.48))
-                metricTile("Afkast", DanthermSnapshot.fmtTemp(s.exhaustTemp), Color(red: 0.56, green: 0.78, blue: 0.96))
-            }
-
-            HStack(spacing: 10) {
-                if let co2 = s.maxRoomCO2 {
-                    Label("\(Int(co2.rounded())) ppm", systemImage: "aqi.medium")
-                }
-                if let rh = s.humidity {
-                    Label("\(Int(rh.rounded())) %", systemImage: "drop.fill")
-                }
-                if s.afterheatEnabled, let target = s.afterheatTargetC {
-                    Label("Mål \(DanthermSnapshot.fmtTemp(target, decimals: 0))", systemImage: "flame")
-                }
-                Spacer()
-            }
-            .font(.caption.weight(.medium).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.75))
-
             Spacer(minLength: 0)
+            Text(entry.updatedText(s, long: true))
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(Palette.tertiary)
+                .lineLimit(1)
         }
-        .widgetURL(URL(string: "dantherm://tab/overview"))
     }
 
     private var unconfiguredView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Dantherm Control", systemImage: "wind")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-            Text(entry.errorMessage ?? "Åbn Dantherm Control og log ind for at vise live-data.")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.8))
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: "wind")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Palette.outdoor)
+            Text("Dantherm Control")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+            Text(entry.errorMessage ?? "Åbn appen og log ind for at se dit anlæg.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondary)
                 .lineLimit(4)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
-            Text("Tryk for at åbne appen")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color(red: 1.0, green: 0.70, blue: 0.34))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(URL(string: "dantherm://settings"))
     }
 
-    private func badgePill(_ s: DanthermSnapshot) -> some View {
-        let color: Color = {
-            if s.hasAlarm { return .red }
-            if s.frostLockActive { return Color(red: 0.30, green: 0.76, blue: 1.0) }
-            if s.quickBoostActive || s.fireplaceActive || s.bonfireActive { return .orange }
-            return Color(red: 0.36, green: 0.84, blue: 0.64)
-        }()
-        return Text(s.primaryBadgeText)
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(color.opacity(0.18), in: Capsule())
-            .lineLimit(1)
-    }
+    // MARK: Byggesten
 
-    private func tempCol(_ label: String, _ value: Double?, _ color: Color, isPercent: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.58))
-            Text(isPercent ? (value.map { "\(Int($0.rounded()))%" } ?? "—") : DanthermSnapshot.fmtTemp(value))
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-    }
-
-    private func metricTile(_ title: String, _ value: String, _ color: Color) -> some View {
-        HStack {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.68))
-            Spacer()
-            Text(value)
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func statusLine(_ s: DanthermSnapshot) -> some View {
-        HStack(spacing: 10) {
-            if let co2 = s.maxRoomCO2 {
-                Text("CO₂ \(Int(co2.rounded()))")
-            }
-            if let rh = s.humidity {
-                Text("Fugt \(Int(rh.rounded()))%")
-            }
-            if let target = s.afterheatTargetC, s.afterheatEnabled {
-                Text("Mål \(DanthermSnapshot.fmtTemp(target, decimals: 0))")
+    private func header(_ s: DanthermSnapshot, headlineSize: CGFloat, ringSize: CGFloat, statusLines: Int) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    headline(s, size: headlineSize)
+                    badge(s)
+                }
+                Text(s.statusText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(s.hasAlarm ? Palette.alarm : Palette.secondary)
+                    .lineLimit(statusLines)
+                    .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
+            if let recovery = s.recoveryPercent {
+                recoveryRing(recovery, size: ringSize)
+            }
+            refreshButton
         }
-        .font(.caption2.weight(.medium).monospacedDigit())
-        .foregroundStyle(.white.opacity(0.65))
+    }
+
+    private func headline(_ s: DanthermSnapshot, size: CGFloat) -> some View {
+        Text(s.levelHeadline)
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .widgetAccentable()
+    }
+
+    private func badge(_ s: DanthermSnapshot) -> some View {
+        let color: Color = {
+            if s.hasAlarm { return Palette.alarm }
+            if s.frostLockActive || s.coolBoostActive { return Palette.outdoor }
+            if s.quickBoostActive || s.fireplaceActive || s.bonfireActive || s.standbyActive { return Palette.active }
+            return s.isAutoMode ? Palette.good : Palette.extract
+        }()
+        // Resttiden hører kun til de midlertidige funktioner, ikke til en alarm eller frostlåsen.
+        let remaining = s.hasAlarm || s.frostLockActive ? nil : s.activeCountdownSeconds.flatMap(DanthermSnapshot.fmtRemaining)
+        return Text([s.primaryBadgeText, remaining].compactMap { $0 }.joined(separator: " · "))
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
+    }
+
+    private var refreshButton: some View {
+        Button(intent: RefreshDanthermWidgetIntent()) {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.tertiary)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Opdatér")
+    }
+
+    private func recoveryRing(_ value: Double, size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .stroke(.white.opacity(0.12), lineWidth: 4)
+            Circle()
+                .trim(from: 0, to: max(0, min(1, value / 100)))
+                .stroke(Palette.good, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: -1) {
+                Text(percent(value))
+                    .font(.system(size: size * 0.27, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                Text("genv.")
+                    .font(.system(size: size * 0.17, weight: .medium))
+                    .foregroundStyle(Palette.secondary)
+            }
+        }
+        .padding(2)
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Varmegenvinding \(percent(value))")
+    }
+
+    private typealias AirPoint = (label: String, value: Double?, color: Color)
+
+    /// Én luftstrøm fra → til. Et punkt uden måling udelades; mangler begge, vises feltet slet ikke.
+    @ViewBuilder
+    private func airflow(_ title: String?, from: AirPoint, to: AirPoint) -> some View {
+        if from.value != nil || to.value != nil {
+            HStack(spacing: 6) {
+                if let title {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                }
+                if let value = from.value {
+                    temperature(from.label, value, from.color, size: title == nil ? 18 : 20)
+                        .frame(width: title == nil ? nil : 62, alignment: .leading)
+                }
+                if from.value != nil, to.value != nil {
+                    if title == nil { Spacer(minLength: 0) }
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .padding(.horizontal, title == nil ? 0 : 6)
+                    if title == nil { Spacer(minLength: 0) }
+                }
+                if let value = to.value {
+                    temperature(to.label, value, to.color, size: title == nil ? 18 : 20)
+                        .frame(width: title == nil ? nil : 62, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private func temperature(_ label: String, _ value: Double, _ color: Color, size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Palette.tertiary)
+            Text(DanthermSnapshot.fmtTemp(value))
+                .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(color)
+        }
         .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    // MARK: Nøgletal (kun dem, der findes)
+
+    private func percent(_ value: Double) -> String {
+        "\(Int(value.rounded())) %"
+    }
+
+    private func compactMetrics(_ s: DanthermSnapshot) -> [WidgetMetric] {
+        var list: [WidgetMetric] = []
+        if let co2 = s.maxRoomCO2 { list.append(WidgetMetric(id: "CO₂", value: "\(Int(co2.rounded()))")) }
+        if let humidity = s.humidity { list.append(WidgetMetric(id: "Fugt", value: percent(humidity))) }
+        if s.afterheatEnabled, let target = s.afterheatTargetC {
+            list.append(WidgetMetric(id: "Mål", value: DanthermSnapshot.fmtTemp(target)))
+        }
+        return list
+    }
+
+    private func fullMetrics(_ s: DanthermSnapshot) -> [WidgetMetric] {
+        var list: [WidgetMetric] = []
+        if let co2 = s.maxRoomCO2 { list.append(WidgetMetric(id: "Højeste CO₂", value: "\(Int(co2.rounded())) ppm")) }
+        if let humidity = s.humidity { list.append(WidgetMetric(id: "Højeste fugt", value: percent(humidity))) }
+        if s.afterheatEnabled, let target = s.afterheatTargetC {
+            list.append(WidgetMetric(id: "Varmemål", value: DanthermSnapshot.fmtTemp(target)))
+        }
+        if let fan = s.supplyFanPercent { list.append(WidgetMetric(id: "Blæser ind", value: percent(fan))) }
+        if let fan = s.extractFanPercent { list.append(WidgetMetric(id: "Blæser ud", value: percent(fan))) }
+        if s.afterheatEnabled, let valve = s.afterheatValvePercent {
+            list.append(WidgetMetric(id: "Varmeventil", value: percent(valve)))
+        }
+        return list
+    }
+}
+
+private extension DanthermEntry {
+    /// Klokkeslættet for selve målingen. Kunne anlægget ikke nås, siges det tydeligt.
+    func updatedText(_ s: DanthermSnapshot, long: Bool = false) -> String {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: s.fetchedAt)
+        let clock = String(format: "%02d.%02d", parts.hour ?? 0, parts.minute ?? 0)
+        if errorMessage != nil { return long ? "Ingen kontakt · senest set \(clock)" : "Senest \(clock)" }
+        return long ? "Opdateret \(clock)" : clock
     }
 }
