@@ -13,7 +13,7 @@ struct DanthermHomeWidget: Widget {
                 }
         }
         .configurationDisplayName("Dantherm Control")
-        .description("Live temperaturer, varmegenvinding, frostlås og hurtige knapper til dit ventilationsanlæg.")
+        .description("Live temperaturer, varmegenvinding, frostlås og status fra dit ventilationsanlæg.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -118,91 +118,50 @@ private struct DanthermHomeWidgetView: View {
     }
 
     private func mediumView(_ s: DanthermSnapshot) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    Image(systemName: "wind")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
-                    Text("Dantherm")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                    Spacer(minLength: 2)
-                    Button(intent: RefreshDanthermWidgetIntent()) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-                    .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "wind")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color(red: 0.24, green: 0.75, blue: 1.0))
+                Text(s.levelHeadline)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                badgePill(s)
+                if let rem = s.activeCountdownSeconds.flatMap(DanthermSnapshot.fmtRemaining) {
+                    Text(rem)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.34))
                 }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(s.levelHeadline)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                    badgePill(s)
+                Spacer(minLength: 2)
+                Button(intent: RefreshDanthermWidgetIntent()) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
-
-                HStack(spacing: 10) {
-                    tempCol("Ude", s.outdoorTemp, Color(red: 0.35, green: 0.78, blue: 1.0))
-                    tempCol("Ind", s.displayedSupplyTemp, Color(red: 1.0, green: 0.70, blue: 0.34))
-                    tempCol("Genv.", s.recoveryPercent, Color(red: 0.42, green: 0.90, blue: 0.65), isPercent: true)
-                }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 8) {
-                    if let co2 = s.maxRoomCO2 {
-                        Text("CO₂ \(Int(co2.rounded()))")
-                    }
-                    if let rh = s.humidity {
-                        Text("Fugt \(Int(rh.rounded()))%")
-                    }
-                    if let target = s.afterheatTargetC, s.afterheatEnabled {
-                        Text("Mål \(DanthermSnapshot.fmtTemp(target, decimals: 0))")
-                    }
-                }
-                .font(.caption2.weight(.medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.65))
-                .lineLimit(1)
+                .buttonStyle(.plain)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    quickButton(
-                        title: "Boost",
-                        symbol: "bolt.fill",
-                        active: s.quickBoostActive,
-                        tint: .orange,
-                        intent: ToggleQuickBoostIntent(minutes: 15)
-                    )
-                    quickButton(
-                        title: "Pejs",
-                        symbol: "flame.fill",
-                        active: s.fireplaceActive,
-                        tint: Color(red: 1.0, green: 0.48, blue: 0.24),
-                        intent: ToggleFireplaceIntent(minutes: 30)
-                    )
-                }
-                HStack(spacing: 6) {
-                    quickButton(
-                        title: "Bål",
-                        symbol: "smoke.fill",
-                        active: s.bonfireActive,
-                        tint: Color(red: 0.95, green: 0.65, blue: 0.25),
-                        intent: ToggleBonfireIntent(minutes: 60)
-                    )
-                    quickButton(
-                        title: "Auto",
-                        symbol: "sparkles",
-                        active: s.isAutoMode && !s.standbyActive && !s.quickBoostActive && !s.fireplaceActive && !s.bonfireActive,
-                        tint: Color(red: 0.24, green: 0.75, blue: 1.0),
-                        intent: SetAutoModeIntent()
-                    )
-                }
+            HStack {
+                tempCol("Ude", s.outdoorTemp, Color(red: 0.35, green: 0.78, blue: 1.0))
+                Spacer()
+                tempCol("Indblæs", s.displayedSupplyTemp, Color(red: 1.0, green: 0.70, blue: 0.34))
+                Spacer()
+                tempCol("Udsug", s.extractTemp, Color(red: 0.98, green: 0.84, blue: 0.48))
+                Spacer()
+                tempCol("Afkast", s.exhaustTemp, Color(red: 0.56, green: 0.78, blue: 0.96))
+                Spacer()
+                tempCol("Genv.", s.recoveryPercent, Color(red: 0.42, green: 0.90, blue: 0.65), isPercent: true)
             }
-            .frame(width: 132)
+
+            Text(s.effectiveReason)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.76))
+                .lineLimit(2)
+
+            Spacer(minLength: 0)
+
+            statusLine(s)
         }
         .widgetURL(URL(string: "dantherm://tab/overview"))
     }
@@ -278,14 +237,6 @@ private struct DanthermHomeWidgetView: View {
             .foregroundStyle(.white.opacity(0.75))
 
             Spacer(minLength: 0)
-
-            HStack(spacing: 8) {
-                quickButton(title: "Boost", symbol: "bolt.fill", active: s.quickBoostActive, tint: .orange, intent: ToggleQuickBoostIntent(minutes: 15))
-                quickButton(title: "Pejs", symbol: "flame.fill", active: s.fireplaceActive, tint: Color(red: 1.0, green: 0.48, blue: 0.24), intent: ToggleFireplaceIntent(minutes: 30))
-                quickButton(title: "Bål", symbol: "smoke.fill", active: s.bonfireActive, tint: Color(red: 0.95, green: 0.65, blue: 0.25), intent: ToggleBonfireIntent(minutes: 60))
-                quickButton(title: "Auto", symbol: "sparkles", active: s.isAutoMode && !s.standbyActive, tint: Color(red: 0.24, green: 0.75, blue: 1.0), intent: SetAutoModeIntent())
-            }
-            .frame(height: 50)
         }
         .widgetURL(URL(string: "dantherm://tab/overview"))
     }
@@ -333,6 +284,7 @@ private struct DanthermHomeWidgetView: View {
                 .font(.subheadline.weight(.bold).monospacedDigit())
                 .foregroundStyle(color)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
     }
 
@@ -351,32 +303,21 @@ private struct DanthermHomeWidgetView: View {
         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func quickButton<I: AppIntent>(
-        title: String,
-        symbol: String,
-        active: Bool,
-        tint: Color,
-        intent: I
-    ) -> some View {
-        Button(intent: intent) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.caption.weight(.bold))
-                Text(title)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
+    private func statusLine(_ s: DanthermSnapshot) -> some View {
+        HStack(spacing: 10) {
+            if let co2 = s.maxRoomCO2 {
+                Text("CO₂ \(Int(co2.rounded()))")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(active ? .white : .white.opacity(0.84))
-            .background(
-                active ? tint.opacity(0.85) : Color.white.opacity(0.10),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(active ? tint : Color.white.opacity(0.12), lineWidth: 1)
-            )
+            if let rh = s.humidity {
+                Text("Fugt \(Int(rh.rounded()))%")
+            }
+            if let target = s.afterheatTargetC, s.afterheatEnabled {
+                Text("Mål \(DanthermSnapshot.fmtTemp(target, decimals: 0))")
+            }
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
+        .font(.caption2.weight(.medium).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.65))
+        .lineLimit(1)
     }
 }

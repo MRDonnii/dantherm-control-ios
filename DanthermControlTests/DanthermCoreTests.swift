@@ -52,6 +52,14 @@ final class DanthermCoreTests: XCTestCase {
         XCTAssertEqual(DanthermSnapshot.fmtTemp(snap.outdoorTemp), "1,5°")
     }
 
+    func testGatewayTemperatureKeys() throws {
+        let json = Data(#"{"outdoor_temp": 3.5, "extract_temp": 21.0, "exhaust_temp": 6.0}"#.utf8)
+        let snap = try DanthermSnapshot.parse(jsonData: json, sourceLabel: "Hjemme")
+        XCTAssertEqual(snap.outdoorTemp, 3.5)
+        XCTAssertEqual(snap.extractTemp, 21.0)
+        XCTAssertEqual(snap.exhaustTemp, 6.0)
+    }
+
     func testCommandPayloads() {
         let qb = DanthermCommand.quickBoost(minutes: 15).payload
         XCTAssertEqual(qb["quick_boost_minutes"] as? Int, 15)
