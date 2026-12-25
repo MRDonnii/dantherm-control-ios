@@ -230,10 +230,25 @@ fi
 say "enhed: $NAME ($INFO)"
 
 # ---------- byg og signér ----------
+build_signed() {
+  xcodebuild "${COMMON[@]}" -configuration Release -destination "platform=iOS,id=$UDID" \
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+    DEVELOPMENT_TEAM="$TEAM" APP_BUNDLE_ID="$BUNDLE_ID" CODE_SIGN_STYLE=Automatic build > build/logs/build.log 2>&1
+}
 say "bygger og signerer (Release)"
-if ! xcodebuild "${COMMON[@]}" -configuration Release -destination "platform=iOS,id=$UDID" \
-     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-     DEVELOPMENT_TEAM="$TEAM" APP_BUNDLE_ID="$BUNDLE_ID" CODE_SIGN_STYLE=Automatic build > build/logs/build.log 2>&1; then
+OK=1
+build_signed || OK=0
+# Nogle Apple-konti (især gratis) får ikke App Group med i profilen. Appen og widgets deler
+# alligevel login og adresser gennem nøgleringen, så byg så uden App Group.
+if [ "$OK" = 0 ] && grep -q 'com.apple.security.application-groups' build/logs/build.log; then
+  say "profilen har ikke App Group – bygger igen uden (deling sker gennem nøgleringen)"
+  for ent in "$LOCAL_SPEC_DIR"/*.entitlements; do
+    /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$ent" || true
+  done
+  OK=1
+  build_signed || OK=0
+fi
+if [ "$OK" = 0 ]; then
   grep -E 'error:|BUILD FAILED' build/logs/build.log | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<konto>/g' | head -20
   echo "FEJL: bygning/signering fejlede (build/logs/build.log)"; exit 5
 fi

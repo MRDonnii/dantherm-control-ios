@@ -170,8 +170,15 @@ enum SharedSettings {
     }
 
     static var showOnLockScreen: Bool {
-        get { d.object(forKey: K.showOnLockScreen) == nil ? true : d.bool(forKey: K.showOnLockScreen) }
-        set { d.set(newValue, forKey: K.showOnLockScreen) }
+        get {
+            // Uden App Group kan widgetten kun se valget gennem nøgleringen.
+            if !DTShared.hasAppGroup, let v = KeychainStore.get(.showOnLockScreen) { return v == "1" }
+            return d.object(forKey: K.showOnLockScreen) == nil ? true : d.bool(forKey: K.showOnLockScreen)
+        }
+        set {
+            d.set(newValue, forKey: K.showOnLockScreen)
+            KeychainStore.set(newValue ? "1" : "0", for: .showOnLockScreen)
+        }
     }
 
     static var webTheme: String {
@@ -180,8 +187,14 @@ enum SharedSettings {
     }
 
     static var pendingDeepLink: String? {
-        get { d.string(forKey: K.pendingDeepLink) }
-        set { d.set(newValue, forKey: K.pendingDeepLink) }
+        get {
+            if !DTShared.hasAppGroup, let v = KeychainStore.get(.pendingDeepLink) { return v }
+            return d.string(forKey: K.pendingDeepLink)
+        }
+        set {
+            d.set(newValue, forKey: K.pendingDeepLink)
+            KeychainStore.set(newValue, for: .pendingDeepLink)
+        }
     }
 
     static var faceIDLock: Bool {
@@ -230,6 +243,7 @@ enum SharedSettings {
         if let csrf = KeychainStore.get(.sessionCSRF), !csrf.isEmpty {
             KeychainStore.set(csrf, for: .sessionCSRF)
         }
+        showOnLockScreen = showOnLockScreen
         WidgetCenter.shared.reloadAllTimelines()
     }
 }
@@ -244,6 +258,8 @@ enum KeychainStore {
         case autoKeyCreated = "dt.autoKeyCreated"
         case homeURL = "dt.homeURL"
         case outsideURL = "dt.outsideURL"
+        case showOnLockScreen = "dt.showOnLockScreen"
+        case pendingDeepLink = "dt.pendingDeepLink"
     }
 
     static var hasAnyAuthCredential: Bool {
