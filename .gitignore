@@ -1,0 +1,7 @@
+.DS_Store
+.local.env
+build/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+xcuserdata/
